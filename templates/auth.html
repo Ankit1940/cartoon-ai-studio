@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartoon AI Studio - Account</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:#090b14;color:white;font-family:Arial,sans-serif}
+.card{width:100%;max-width:410px;background:#131827;border:1px solid #303950;border-radius:18px;padding:25px}
+h1{text-align:center;color:#a78bfa}
+p{text-align:center;color:#9ba3b8}
+input{width:100%;padding:14px;margin:9px 0;background:#090e1a;border:1px solid #343d55;border-radius:10px;color:white}
+button{width:100%;padding:15px;margin-top:14px;background:linear-gradient(100deg,#713ee8,#b044d8);border:0;border-radius:10px;color:white;font-weight:bold;font-size:16px}
+#message{color:#c4b5fd;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>✦ Cartoon AI Studio</h1>
+<p id="heading">Create your account</p>
+
+<form id="authForm">
+<input id="email" type="email" placeholder="Email address" required>
+<input id="password" type="password" placeholder="Password (minimum 8 characters)" minlength="8" required>
+<input id="otp" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit Email OTP" style="display:none">
+<button id="submitBtn" type="submit">Create Account</button>
+</form>
+
+<button type="button" id="resendBtn" style="display:none" disabled>
+Resend OTP (60s)
+</button>
+
+<button type="button" id="switchBtn">Already have an account? Login</button>
+<p id="message"></p>
+</div>
+
+<script>
+let mode='signup';
+let otpStep=false;
+let resendTimer=null;
+let resendSeconds=60;
+
+const resendBtn=document.getElementById('resendBtn');
+
+function startResendTimer(seconds=60){
+clearInterval(resendTimer);
+resendSeconds=seconds;
+resendBtn.style.display='block';
+resendBtn.disabled=true;
+resendBtn.textContent='Resend OTP ('+resendSeconds+'s)';
+
+resendTimer=setInterval(()=>{
+resendSeconds--;
+if(resendSeconds<=0){
+clearInterval(resendTimer);
+resendBtn.disabled=false;
+resendBtn.textContent='Resend OTP';
+}else{
+resendBtn.textContent='Resend OTP ('+resendSeconds+'s)';
+}
+},1000);
+}
+
+resendBtn.onclick=async()=>{
+const msg=document.getElementById('message');
+resendBtn.disabled=true;
+msg.textContent='Sending new OTP...';
+
+try{
+const response=await fetch('/resend-otp',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({
+email:document.getElementById('email').value
+})
+});
+const result=await response.json();
+
+if(!response.ok){
+const match=(result.error||'').match(/wait (\d+) seconds/i);
+if(response.status===429 && match){
+startResendTimer(Number(match[1]));
+}
+throw new Error(result.error||'Could not resend OTP.');
+}
+
+msg.textContent=result.message;
+startResendTimer(60);
+
+}catch(error){
+msg.textContent='Error: '+error.message;
+if(resendSeconds<=0)resendBtn.disabled=false;
+}
+};
+
+document.getElementById('switchBtn').onclick=()=>{
+mode=mode==='signup'?'login':'signup';
+otpStep=false;
+clearInterval(resendTimer);
+resendBtn.style.display='none';
+resendBtn.disabled=true;
+document.getElementById('heading').textContent=mode==='signup'?'Create your account':'Login to your account';
+document.getElementById('submitBtn').textContent=mode==='signup'?'Create Account':'Login';
+document.getElementById('switchBtn').textContent=mode==='signup'?'Already have an account? Login':'New here? Create account';
+document.getElementById('otp').style.display='none';
+document.getElementById('message').textContent='';
+};
+
+document.getElementById('authForm').onsubmit=async(e)=>{
+e.preventDefault();
+const data={
+email:document.getElementById('email').value,
+password:document.getElementById('password').value
+};
+if(otpStep)data.otp=document.getElementById('otp').value;
+const endpoint=mode==='signup'?(otpStep?'/verify-otp':'/signup'):'/login';
+const msg=document.getElementById('message');
+const btn=document.getElementById('submitBtn');
+btn.disabled=true;
+msg.textContent='Please wait...';
+try{
+const response=await fetch(endpoint,{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify(data)
+});
+const result=await response.json();
+if(!response.ok)throw new Error(result.error||'Request failed');
+if(mode==='signup'&&!otpStep){
+otpStep=true;
+document.getElementById('otp').style.display='block';
+startResendTimer(60);
+btn.textContent='Verify Email OTP';
+msg.textContent='OTP sent. Please check your email.';
+}else{
+msg.textContent=result.message||'Success!';
+if(result.redirect)location.href=result.redirect;
+}
+}catch(error){msg.textContent='Error: '+error.message}
+finally{btn.disabled=false}
+};
+</script>
+</body>
+</html>
