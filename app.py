@@ -26,6 +26,12 @@ HTML = """
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#090b14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <title>Cartoon AI Studio</title>
 <style>
 *{box-sizing:border-box}
@@ -59,6 +65,9 @@ footer{text-align:center;padding:25px;color:#687086;font-size:12px}
 .dropdown{display:none;position:absolute;right:0;top:50px;min-width:150px;background:#171f32;border:1px solid #39445e;border-radius:12px;padding:7px;z-index:100}
 .dropdown.show{display:block}
 .dropdown button{width:100%;padding:12px;text-align:left;background:transparent;color:white;border:0;border-radius:8px;font-size:15px}
+
+.dropdown a{display:block;padding:12px;color:white;text-decoration:none;border-radius:8px;font-size:15px}
+.dropdown a:hover{background:#303b56}
 .dropdown button:hover{background:#303b56}
 
 </style>
@@ -69,10 +78,17 @@ footer{text-align:center;padding:25px;color:#687086;font-size:12px}
 <div class="menu-wrap">
 <button type="button" class="menu-btn" id="menuBtn" aria-label="Open menu">⋮</button>
 <div class="dropdown" id="dropdown">
+<a href="/">🏠 My Account</a>
+<a href="/profile">👤 Profile</a>
+<a href="/my-videos">🎬 My Videos</a>
+<a href="/settings">⚙️ Settings</a>
 <button type="button" id="logoutBtn">↪ Logout</button>
 </div>
 </div>
 </header>
+<div style="max-width:650px;margin:12px auto;padding:0 17px">
+<button id="installBtn" hidden style="padding:12px 18px;background:#713ee8;color:white;border:0;border-radius:10px;font-weight:bold">📲 Install App</button>
+</div>
 <main>
 <h1>Create Amazing 3D Cartoon Videos</h1>
 <p class="sub">Turn your imagination into animated videos with AI.</p>
@@ -201,6 +217,37 @@ btn.textContent='✨ Generate Video';
 }
 }
 </script>
+
+<script>
+let deferredInstallPrompt = null;
+const installBtn = document.getElementById("installBtn");
+
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  installBtn.hidden = false;
+});
+
+installBtn.addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  installBtn.hidden = true;
+});
+
+window.addEventListener("appinstalled", () => {
+  installBtn.hidden = true;
+});
+
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/static/service-worker.js")
+      .catch(error => console.error("Service Worker:", error));
+  });
+}
+</script>
+
 </body>
 </html>
 """
@@ -210,6 +257,97 @@ def home():
     if not session.get("user_id"):
         return redirect(url_for("auth.account"))
     return render_template_string(HTML)
+
+
+@app.route("/profile")
+def profile():
+    user_id = session.get("user_id")
+    if not user_id:
+        return redirect(url_for("auth.account"))
+
+    with get_db() as db:
+        user = db.execute(
+            "SELECT email, credits, created_at FROM users WHERE id=?",
+            (user_id,)
+        ).fetchone()
+
+    if not user:
+        session.clear()
+        return redirect(url_for("auth.account"))
+
+    return render_template_string("""
+    <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My Profile</title><style>
+    body{background:#090b14;color:white;font-family:Arial;padding:25px}
+    .card{max-width:500px;margin:40px auto;background:#131827;padding:25px;border-radius:16px}
+    a{color:#c4b5fd}p{padding:10px;background:#202941;border-radius:8px}
+    </style></head><body><div class="card">
+    <h2>👤 My Profile</h2>
+    <p>Email: {{ user.email }}</p>
+    <p>Available Credits: {{ user.credits }}</p>
+    <p>Joined: {{ user.created_at }}</p>
+    <a href="/">← Back to Studio</a>
+    </div></body></html>
+    """, user=user)
+
+
+@app.route("/my-videos")
+def my_videos():
+    user_id = session.get("user_id")
+    if not user_id:
+        return redirect(url_for("auth.account"))
+
+    with get_db() as db:
+        videos = db.execute(
+            "SELECT id, created_at FROM videos WHERE user_id=? ORDER BY created_at DESC",
+            (user_id,)
+        ).fetchall()
+
+    return render_template_string("""
+    <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My Videos</title><style>
+    body{background:#090b14;color:white;font-family:Arial;padding:25px}
+    .card{max-width:600px;margin:30px auto;background:#131827;padding:22px;border-radius:16px}
+    a{color:#c4b5fd}video{width:100%;margin-top:12px;border-radius:10px}
+    .item{padding:15px;background:#202941;border-radius:10px;margin:12px 0}
+    </style></head><body><div class="card">
+    <h2>🎬 My Videos</h2>
+    {% if videos %}
+      {% for video in videos %}
+      <div class="item">
+      <p>Generated: {{ video.created_at }}</p>
+      <video controls playsinline src="/private-video/{{ video.id }}"></video>
+      <a href="/private-video/{{ video.id }}" download>⬇ Download Video</a>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p>No videos generated yet.</p>
+    {% endif %}
+    <a href="/">← Back to Studio</a>
+    </div></body></html>
+    """, videos=videos)
+
+
+@app.route("/settings")
+def settings():
+    if not session.get("user_id"):
+        return redirect(url_for("auth.account"))
+
+    return render_template_string("""
+    <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Settings</title><style>
+    body{background:#090b14;color:white;font-family:Arial;padding:25px}
+    .card{max-width:500px;margin:40px auto;background:#131827;padding:25px;border-radius:16px}
+    a{color:#c4b5fd}
+    </style></head><body><div class="card">
+    <h2>⚙️ Settings</h2>
+    <p>Your account is protected by email verification.</p>
+    <p>Your generated videos are private to your account.</p>
+    <p>For password changes, use the account support process.</p>
+    <a href="/">← Back to Studio</a>
+    </div></body></html>
+    """)
+
 
 @app.route("/private-video/<video_id>")
 def private_video(video_id):
